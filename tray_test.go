@@ -31,3 +31,18 @@ func TestCheck(t *testing.T) {
 		t.Fatal("accepted invalid URL")
 	}
 }
+
+func TestPreviewIcons(t *testing.T) {
+	for _, square := range []bool{false, true} {
+		img, err := png.Decode(bytes.NewReader(renderGrid("g.g.y.r.g", square)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, _, a := img.At(18, 6).RGBA(); a != 0 {
+			t.Error("empty slot is not transparent")
+		}
+		if _, _, _, a := img.At(2, 2).RGBA(); (a != 0) != square {
+			t.Error("unexpected corner coverage")
+		}
+	}
+}
