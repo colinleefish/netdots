@@ -6,6 +6,8 @@ Nine dots in your system tray. Each position tracks one network check.
 
 ![Nine-slot dashboard](design/desktop-1.png)
 
+![Tray status panel](design/tray-1.png)
+
 ## Download
 
 NetDots 0.1.3 runs on Apple silicon Macs with macOS 13 or later. The published
