@@ -4,10 +4,7 @@ See which hosts are reachable, which services are slow, and which checks failed
 without leaving your Mac’s menu bar. Each of the nine dots matches the same
 position on the dashboard.
 
-<p align="center">
-  <img src="docs/images/dashboard.png" width="58.5%" alt="NetDots dashboard with nine checks, including a Staging timeout and a slow Docs response">
-  <img src="docs/images/menu-bar.png" width="39%" alt="Menu bar panel showing the same checks and readings in a compact grid">
-</p>
+[![NetDots in the Mac menu bar with nine live checks and their response times](store/app-store/screenshots/en/05-menubar.png)](store/app-store/screenshots/en/05-menubar.png)
 
 ## Install
 
@@ -42,6 +39,11 @@ Baidu, Apple, and GitHub. The default interval is 10 seconds, the slow threshold
 is 200 ms, and the timeout is 2 seconds.
 
 ## Set up your own checks
+
+<p align="center">
+  <a href="store/app-store/screenshots/en/01-dashboard.png"><img src="store/app-store/screenshots/en/01-dashboard.png" width="49%" alt="Dashboard with a timeout on Staging and a slow response from Docs"></a>
+  <a href="store/app-store/screenshots/en/02-editor.png"><img src="store/app-store/screenshots/en/02-editor.png" width="49%" alt="Editor showing an HTTP check with its target, interval, timeout and slow threshold"></a>
+</p>
 
 Click a slot, enter a name, and choose a check type. Use **Test** to try the
 target once, then **Save**. Drag one slot onto another to swap them.
