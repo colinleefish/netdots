@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>NetDots</title>
+<link rel="stylesheet" href="style.css">
+<main>
+<header><div id="grid"></div><h1>NetDots</h1><small id="mode">DEMO</small></header>
+<p id="summary">Loading…</p>
+<section></section>
+<footer><button id="pause">Pause checks</button><button id="quit">Quit</button></footer>
+</main>
+<form hidden>
+<nav><button type="button" id="back">‹ Back</button><h2>Edit monitor</h2><span id="slot"></span></nav>
+<label>Name<input id="label" maxlength="24" required></label>
+<label>Check type<select id="kind"><option>TCP</option><option>HTTPS</option></select></label>
+<label>Target<input id="target" required spellcheck="false" autocomplete="off"></label>
+<p>Checks every 10 seconds. Slow above 250 ms.</p>
+<p id="hint"></p>
+<button id="save">Save monitor</button>
+</form>
+<script type="module" src="/wails/runtime.js"></script>
+<script type="module" src="app.js"></script>
+</html>
