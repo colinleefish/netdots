@@ -2,11 +2,13 @@ package main
 
 import (
 	"bytes"
-	"github.com/wailsapp/wails/v3/pkg/application"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"strings"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
 type Controller struct {
@@ -15,12 +17,19 @@ type Controller struct {
 }
 
 func (c *Controller) Quit() { c.quit() }
-func (c *Controller) Update(states string) {
-	if len(states) != 9 || strings.Trim(states, "gyru") != "" {
+func (c *Controller) Update(states string, demos int) {
+	if demos < 0 || demos > 9 || len(states) != 9 || strings.Trim(states, "gyru") != "" {
 		return
 	}
 	c.tray.SetIcon(grid(states))
-	c.tray.SetTooltip("NetDots · " + strings.ReplaceAll(states, "u", "–"))
+	summary := fmt.Sprintf("NetDots · %d healthy · %d slow · %d offline", strings.Count(states, "g"), strings.Count(states, "y"), strings.Count(states, "r"))
+	if states == "uuuuuuuuu" {
+		summary = "NetDots · No active results"
+	}
+	if demos > 0 {
+		summary += fmt.Sprintf(" · %d demo", demos)
+	}
+	c.tray.SetTooltip(summary)
 }
 
 func grid(states string) []byte {

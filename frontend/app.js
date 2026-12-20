@@ -68,9 +68,9 @@ function render(){
     button.querySelector('span').textContent = (!target && live?'D · ':'')+kind
     button.querySelector('strong').textContent = paused?'—':value
   })
-  if(previous!==states){
-    previous=states
-    call('Update',states).catch(()=>{previous='';$('#mode').textContent='TRAY ERROR'})
+  if(previous!==states+live){
+    previous=states+live
+    call('Update',states,9-live).catch(()=>{previous='';$('#mode').textContent='TRAY ERROR'})
   }
 }
 async function check(row){
