@@ -19,6 +19,7 @@ func TestBackendLifecycle(t *testing.T) {
 	defer b.ServiceShutdown()
 	c := b.Load()
 	slot := &c.Slots[4]
+	slot.Enabled = false
 	slot.Name = "One shot"
 	slot.Kind = "TCP"
 	l, err := net.Listen("tcp", "127.0.0.1:0")
@@ -41,5 +42,11 @@ func TestBackendLifecycle(t *testing.T) {
 	}
 	if err := b.Pause(true); err != nil {
 		t.Fatal(err)
+	}
+	if !b.Paused() {
+		t.Fatal("backend did not report pause")
+	}
+	if b.Version() != "0.1.3" {
+		t.Fatal(b.Version())
 	}
 }

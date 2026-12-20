@@ -8,59 +8,65 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
 
-//go:embed frontend/*
+//go:embed all:frontend/dist
 var assets embed.FS
 
 const (
-	dashboardWidth = 738
-	inspectorWidth = 396
-	windowHeight   = 568
+	windowWidth  = 738
+	windowHeight = 568
+	popupWidth   = 336
+	popupHeight  = 408
 )
 
 func main() {
+	backend := &Backend{}
 	controller := &Controller{}
 	app := application.New(application.Options{
 		Name: "NetDots", Description: "Network status at a glance",
-		Services: []application.Service{application.NewService(controller), application.NewService(&Backend{})},
+		Services: []application.Service{application.NewService(controller), application.NewService(backend)},
 		Assets:   application.AssetOptions{Handler: application.BundledAssetFileServer(assets)},
 		Mac:      application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory},
 	})
+	controller.app = app
 	tray := app.SystemTray.New()
 	controller.tray = tray
-	tray.SetIcon(grid("g.g.y.r.g"))
-	tray.SetTooltip("NetDots · Preview")
+	tray.SetIcon(grid("uuuuuuuuu"))
+	tray.SetTooltip("NetDots · No active results")
 	win := app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Title: "NetDots", Width: dashboardWidth, Height: windowHeight, URL: "/", DisableResize: true,
-		Mac: application.MacWindow{TitleBar: application.MacTitleBarHiddenInset},
+		Title: "NetDots", Width: windowWidth, Height: windowHeight, URL: "/",
+		MinWidth: windowWidth, MinHeight: windowHeight, MaxWidth: windowWidth, MaxHeight: windowHeight,
+		DisableResize: true, MaximiseButtonState: application.ButtonDisabled, FullscreenButtonState: application.ButtonDisabled,
+		Mac: application.MacWindow{
+			TitleBar:           application.MacTitleBarHiddenInset,
+			CollectionBehavior: application.MacWindowCollectionBehaviorFullScreenNone,
+		},
 	})
 	controller.window = win
 	win.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { win.Hide(); e.Cancel() })
-	menu := app.NewMenu()
-	menu.Add("Open").OnClick(func(*application.Context) { win.UnMinimise(); win.Show().Focus() })
-	menu.AddSeparator()
-	menu.Add("Quit").OnClick(func(*application.Context) { app.Quit() })
-	tray.SetMenu(menu)
-	tray.OnClick(tray.OpenMenu)
-	tray.OnRightClick(tray.OpenMenu)
+	restoreFixedSize := func(*application.WindowEvent) {
+		if win.IsFullscreen() {
+			win.UnFullscreen()
+		}
+		if win.IsMaximised() {
+			win.UnMaximise()
+		}
+		win.SetSize(windowWidth, windowHeight)
+	}
+	win.RegisterHook(events.Common.WindowMaximise, restoreFixedSize)
+	win.RegisterHook(events.Common.WindowFullscreen, restoreFixedSize)
+	popup := app.Window.NewWithOptions(application.WebviewWindowOptions{
+		Title: "NetDots Status", Width: popupWidth, Height: popupHeight, URL: "/?view=tray",
+		Hidden: true, Frameless: true, AlwaysOnTop: true, DisableResize: true,
+		HideOnFocusLost: true, HideOnEscape: true,
+		BackgroundColour: application.NewRGB(255, 255, 255),
+		Mac: application.MacWindow{
+			CollectionBehavior: application.MacWindowCollectionBehaviorCanJoinAllSpaces | application.MacWindowCollectionBehaviorFullScreenAuxiliary,
+		},
+	})
+	controller.popup = popup
+	popup.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { popup.Hide(); e.Cancel() })
+	tray.AttachWindow(popup).WindowOffset(6)
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}
-}
-
-// Inspector keeps the dashboard in place unless the panel would go off screen.
-func (c *Controller) Inspector(show bool) {
-	w := c.window
-	width := dashboardWidth
-	if show {
-		width += inspectorWidth
-	}
-	if s, err := w.GetScreen(); err == nil && s != nil {
-		area := s.WorkArea
-		width = min(width, area.Width)
-		x, y := w.Position()
-		if x+width > area.X+area.Width {
-			w.SetPosition(area.X+area.Width-width, y)
-		}
-	}
-	w.SetSize(width, windowHeight)
 }

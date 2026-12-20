@@ -64,11 +64,36 @@ func validateTarget(kind, target string) error {
 		if port == "" {
 			return nil
 		}
+	case "Ping":
+		return validatePingTarget(target)
 	default:
 		return errors.New("unsupported check")
 	}
 	if n, err := strconv.ParseUint(port, 10, 16); err != nil || n == 0 {
 		return errors.New("invalid port")
+	}
+	return nil
+}
+
+func validatePingTarget(target string) error {
+	host := strings.TrimSpace(target)
+	if host == "" || host != target || strings.ContainsAny(host, " \t\r\n/") || strings.Contains(host, "://") {
+		return errors.New("expected hostname or IP")
+	}
+	if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		host = host[1 : len(host)-1]
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return nil
+	}
+	if _, _, err := net.SplitHostPort(target); err == nil {
+		return errors.New("expected hostname or IP")
+	}
+	if strings.Contains(host, ":") {
+		return errors.New("expected hostname or IP")
+	}
+	if len(host) > 253 {
+		return errors.New("expected hostname or IP")
 	}
 	return nil
 }
@@ -91,11 +116,38 @@ func (c Config) validate() error {
 	return nil
 }
 
+func defaultConfig() Config {
+	slot := func(name, kind, target string) Slot {
+		return Slot{
+			Enabled: true, Name: name, Kind: kind, Target: target,
+			IntervalMS: 10000, TimeoutMS: 2000, SlowAboveMS: 200,
+		}
+	}
+	return Config{
+		Shape: "circle",
+		Slots: []Slot{
+			slot("AliDNS", "Ping", "223.5.5.5"),
+			slot("DNSPod", "Ping", "119.29.29.29"),
+			slot("Google DNS", "Ping", "8.8.8.8"),
+			slot("Baidu", "TCP", "www.baidu.com:443"),
+			slot("Apple", "TCP", "www.apple.com:443"),
+			slot("GitHub", "TCP", "github.com:443"),
+			slot("Baidu Web", "HTTPS", "https://www.baidu.com"),
+			slot("Apple Web", "HTTPS", "https://www.apple.com"),
+			slot("GitHub Web", "HTTPS", "https://github.com"),
+		},
+	}
+}
+
 func readConfig(path string) (Config, error) {
 	var c Config
 	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return Config{Shape: "circle", Slots: make([]Slot, Size)}, nil
+		c = defaultConfig()
+		if err = writeConfig(path, c); err != nil {
+			return Config{}, err
+		}
+		return c, nil
 	}
 	if err != nil {
 		return c, err

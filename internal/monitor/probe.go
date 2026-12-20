@@ -3,14 +3,17 @@ package monitor
 import (
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
+	"strings"
+	"syscall"
 	"time"
 )
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Probe measures TCP connect or HTTPS response headers without following redirects.
+// Probe measures TCP connect, HTTPS response headers, or ICMP echo latency.
 func Probe(ctx context.Context, kind, target string, timeout time.Duration) (int64, error) {
 	if err := validateTarget(kind, target); err != nil {
 		return 0, err
@@ -34,9 +37,20 @@ func Probe(ctx context.Context, kind, target string, timeout time.Duration) (int
 		if err != nil {
 			return 0, err
 		}
-		res.Body.Close()
+		_, copyErr := io.Copy(io.Discard, res.Body)
+		closeErr := res.Body.Close()
 		if res.StatusCode >= 400 {
 			return 0, errors.New(res.Status)
+		}
+		if copyErr != nil {
+			return 0, copyErr
+		}
+		if closeErr != nil {
+			return 0, closeErr
+		}
+	case "Ping":
+		if err := pingHost(ctx, target); err != nil {
+			return 0, err
 		}
 	}
 	return time.Since(start).Milliseconds(), nil
@@ -54,9 +68,26 @@ func check(ctx context.Context, s Slot) Result {
 	r := Result{LatencyMS: ms, CheckedAt: time.Now().UnixMilli(), State: "healthy"}
 	if err != nil {
 		r.State = "offline"
-		r.Error = err.Error()
+		r.Error = failReason(err)
 	} else if ms > int64(s.SlowAboveMS) {
 		r.State = "slow"
 	}
 	return r
+}
+
+func failReason(err error) string {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return "timeout"
+	}
+	if netErr, ok := errors.AsType[net.Error](err); ok && netErr.Timeout() {
+		return "timeout"
+	}
+	if errors.Is(err, syscall.ECONNRESET) {
+		return "reset"
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "connection reset") || strings.Contains(msg, "forcibly closed") {
+		return "reset"
+	}
+	return msg
 }

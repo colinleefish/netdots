@@ -2,12 +2,15 @@ package monitor
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -28,7 +31,11 @@ func fixture(t *testing.T) (*Manager, Slot) {
 			c.Close()
 		}
 	}()
-	m, err := Open(t.Context(), filepath.Join(t.TempDir(), "NetDots", "config.json"))
+	path := filepath.Join(t.TempDir(), "NetDots", "config.json")
+	if err := writeConfig(path, Config{Shape: "circle", Slots: make([]Slot, Size)}); err != nil {
+		t.Fatal(err)
+	}
+	m, err := Open(t.Context(), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,6 +77,7 @@ func TestNineSlots(t *testing.T) {
 	if m.workers[0] != nil || m.workers[1] != nil || first[2] == m.workers[2] || first[3] != m.workers[3] {
 		t.Fatal("unexpected worker replacement")
 	}
+	var healthy Result
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		snap := m.Snapshot()
@@ -77,6 +85,7 @@ func TestNineSlots(t *testing.T) {
 			t.Fatal(snap)
 		}
 		if snap[2].State == "healthy" && snap[8].State == "healthy" {
+			healthy = snap[8]
 			break
 		}
 		if time.Now().After(deadline) {
@@ -87,15 +96,78 @@ func TestNineSlots(t *testing.T) {
 	if err := m.Pause(true); err != nil {
 		t.Fatal(err)
 	}
-	if m.Snapshot()[8].State != "paused" || m.workers[8] != nil {
-		t.Fatal("not paused")
+	if !m.Paused() {
+		t.Fatal("paused flag missing")
 	}
-	if err := m.Pause(false); err != nil || m.workers[8] == nil {
+	paused := m.Snapshot()[8]
+	if paused.State != "paused" || paused.LatencyMS != healthy.LatencyMS || paused.CheckedAt != healthy.CheckedAt || m.workers[8] != nil {
+		t.Fatal("not paused", paused)
+	}
+	if err := m.Pause(false); err != nil || m.workers[8] == nil || m.Paused() {
 		t.Fatal("not resumed")
 	}
 	m.Close()
 	if m.Snapshot()[8].State != "stopped" || m.Save(c) == nil {
 		t.Fatal("not stopped")
+	}
+}
+
+func TestFirstInstallSeedsDefaults(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "NetDots", "config.json")
+	m, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(m.Load(), defaultConfig()) {
+		t.Fatal(m.Load())
+	}
+	for i, w := range m.workers {
+		if w == nil {
+			t.Fatalf("default slot %d has no worker", i+1)
+		}
+	}
+	m.Close()
+
+	again, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(again.Load(), defaultConfig()) {
+		t.Fatal("reopen changed the first install")
+	}
+	cleared := again.Load()
+	for i := range cleared.Slots {
+		cleared.Slots[i] = Slot{}
+	}
+	if err = again.Save(cleared); err != nil {
+		t.Fatal(err)
+	}
+	again.Close()
+
+	kept, err := Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer kept.Close()
+	for i, s := range kept.Load().Slots {
+		if s != (Slot{}) || kept.workers[i] != nil {
+			t.Fatalf("cleared slot %d was refilled", i+1)
+		}
+	}
+}
+
+func TestPausedWithoutActiveSlots(t *testing.T) {
+	m, _ := fixture(t)
+	if err := m.Pause(true); err != nil {
+		t.Fatal(err)
+	}
+	if !m.Paused() {
+		t.Fatal("pause with empty slots was not recorded")
+	}
+	for _, r := range m.Snapshot() {
+		if r.State != "empty" {
+			t.Fatal(r)
+		}
 	}
 }
 
@@ -194,10 +266,28 @@ func TestCancelInFlight(t *testing.T) {
 	}
 }
 
+func TestFailReason(t *testing.T) {
+	if failReason(context.DeadlineExceeded) != "timeout" {
+		t.Fatal("deadline")
+	}
+	if failReason(fmt.Errorf("read: %w", syscall.ECONNRESET)) != "reset" {
+		t.Fatal("econnreset")
+	}
+	youtube := errors.New(`Get "https://youtube.com": read tcp 192.168.1.228:50043->69.171.235.22:443: read: connection reset by peer`)
+	if failReason(youtube) != "reset" {
+		t.Fatal(failReason(youtube))
+	}
+	other := errors.New("no such host")
+	if failReason(other) != "no such host" {
+		t.Fatal(failReason(other))
+	}
+}
+
 func TestInvalidTarget(t *testing.T) {
-	for _, p := range [][2]string{{"TCP", ":22"}, {"TCP", "localhost:65536"}, {"HTTPS", "file:///tmp"}, {"HTTPS", "https://user:secret@localhost"}, {"HTTPS", "http://localhost"}, {"DNS", "localhost"}} {
+	for _, p := range [][2]string{{"TCP", ":22"}, {"TCP", "localhost:65536"}, {"HTTPS", "file:///tmp"}, {"HTTPS", "https://user:secret@localhost"}, {"HTTPS", "http://localhost"}, {"DNS", "localhost"}, {"Ping", "https://example.com"}, {"Ping", "localhost:443"}, {"Ping", ""}} {
 		if _, err := Probe(context.Background(), p[0], p[1], time.Second); err == nil {
 			t.Fatalf("accepted %v", p)
 		}
 	}
 }
+

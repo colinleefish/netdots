@@ -1,4 +1,9 @@
 bin/
+dist/
 .DS_Store
 /netdots
 *.log
+frontend/node_modules/
+frontend/dist/
+build/NetDots.icns
+build/NetDots.iconset/

@@ -10,12 +10,14 @@ import (
 
 type Manager struct {
 	mu      sync.Mutex
+	applyMu sync.Mutex
 	ctx     context.Context
 	cancel  context.CancelFunc
 	path    string
 	config  Config
 	paused  bool
 	workers [Size]*worker
+	last    [Size]Result
 }
 
 type worker struct {
@@ -44,18 +46,23 @@ func (m *Manager) Load() Config {
 }
 
 func (m *Manager) Save(c Config) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.ctx.Err(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	c.Slots = slices.Clone(c.Slots)
 	if err := c.validate(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	if err := writeConfig(m.path, c); err != nil {
+		m.mu.Unlock()
 		return err
 	}
+	m.mu.Unlock()
 	m.apply(c)
 	return nil
 }
@@ -71,44 +78,82 @@ func (m *Manager) Test(s Slot) (Result, error) {
 }
 
 func (m *Manager) Pause(paused bool) error {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if err := m.ctx.Err(); err != nil {
+		m.mu.Unlock()
 		return err
 	}
 	m.paused = paused
-	m.apply(m.config)
+	c := m.config
+	c.Slots = slices.Clone(c.Slots)
+	m.mu.Unlock()
+	m.apply(c)
 	return nil
 }
 
-func (m *Manager) Close() {
+func (m *Manager) Paused() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.cancel()
-	m.apply(m.config)
+	return m.paused
 }
 
-// apply runs under mu. Join each affected worker before launching its replacement.
-// Workers only publish to their own atomic slot and never need the manager lock.
+func (m *Manager) Close() {
+	m.applyMu.Lock()
+	defer m.applyMu.Unlock()
+	m.cancel()
+	m.apply(m.Load())
+}
+
+// apply serializes worker replacement. Snapshot and Load only take mu, so they
+// stay available while cancelled workers finish.
 func (m *Manager) apply(c Config) {
+	m.mu.Lock()
+	stopping := m.stopStale(c)
+	m.mu.Unlock()
+	for _, w := range stopping {
+		<-w.done
+	}
+	m.mu.Lock()
+	m.startNeeded()
+	m.mu.Unlock()
+}
+
+func (m *Manager) stopStale(c Config) []*worker {
+	var stopping []*worker
 	for i, s := range c.Slots {
 		enabled := s.Enabled && !m.paused && m.ctx.Err() == nil
-		if old := m.workers[i]; old != nil {
-			if enabled && m.config.Slots[i] == s {
-				continue
-			}
-			old.cancel()
-			<-old.done
-			m.workers[i] = nil
+		old := m.workers[i]
+		if old == nil {
+			continue
 		}
-		if enabled {
-			ctx, cancel := context.WithCancel(m.ctx)
-			w := &worker{cancel: cancel, done: make(chan struct{})}
-			m.workers[i] = w
-			go w.run(ctx, s)
+		if enabled && m.config.Slots[i] == s {
+			continue
 		}
+		if r := old.latest.Load(); r != nil {
+			m.last[i] = *r
+		}
+		old.cancel()
+		m.workers[i] = nil
+		stopping = append(stopping, old)
 	}
 	m.config = c
+	m.config.Slots = slices.Clone(c.Slots)
+	return stopping
+}
+
+func (m *Manager) startNeeded() {
+	for i, s := range m.config.Slots {
+		enabled := s.Enabled && !m.paused && m.ctx.Err() == nil
+		if !enabled || m.workers[i] != nil {
+			continue
+		}
+		ctx, cancel := context.WithCancel(m.ctx)
+		w := &worker{cancel: cancel, done: make(chan struct{})}
+		m.workers[i] = w
+		go w.run(ctx, s)
+	}
 }
 
 func (w *worker) run(ctx context.Context, s Slot) {
@@ -137,12 +182,15 @@ func (m *Manager) Snapshot() []Result {
 		case !s.Enabled:
 			out[i].State = "disabled"
 		case m.paused:
+			out[i] = m.last[i]
 			out[i].State = "paused"
 		case m.workers[i] == nil:
 			out[i].State = "stopped"
 		default:
 			if r := m.workers[i].latest.Load(); r != nil {
 				out[i] = *r
+			} else if m.last[i].CheckedAt != 0 {
+				out[i] = m.last[i]
 			} else {
 				out[i].State = "pending"
 			}
