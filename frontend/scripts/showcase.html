@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="{{lang}}"><meta charset="utf-8">
+<style>
+* { box-sizing: border-box }
+body { margin: 0; font-family: -apple-system, system-ui, sans-serif; color: white;
+  background: radial-gradient(ellipse at 85% 110%, #38b4a3 0%, transparent 54%),
+              radial-gradient(ellipse at 61% -30%, #516cc4 0%, transparent 70%),
+              linear-gradient(135deg,#0b1938,#182b57 58%,#195077); height:100vh; overflow:hidden }
+header {height:70px; display:flex; align-items:center; gap:36px; padding:0 44px; background:#07152a73;
+  font-size:28px; letter-spacing:-.5px; border-bottom:1px solid #ffffff24 }
+header svg:first-of-type {position:absolute; left:calc(73% - 117px)}
+header svg {width:44px; height:38px; fill:none; stroke:currentColor; stroke-width:4; stroke-linecap:round}
+.icon {position:absolute; left:73%; transform:translateX(-50%); width:73px; height:60px;
+  background:#ffffff32; border-radius:13px; display:grid; place-content:center}
+.dots {display:grid; grid-template-columns:repeat(3,11px); gap:5px}
+i {background:#31dbab; aspect-ratio:1; border-radius:50%}
+i:nth-child(6) {background:#ff646a} i:nth-child(8) {background:#ffb93c}
+iframe {position:absolute; top:90px; left:73%; transform-origin:top left;
+  transform:scale(1.8) translateX(-50%); border:0; border-radius:15px;
+  box-shadow:0 18px 45px #00123050, 0 2px 5px #08163636}
+main {position:absolute; top:228px; left:7%; max-width:620px}
+.brand {display:flex; gap:17px; font-size:39px; font-weight:650; letter-spacing:-1.3px; align-items:center}
+h1 {font-size:89px; line-height:1.08; letter-spacing:-4px; margin:60px 0 36px; font-weight:690}
+p {color:#d8e5fe; font-size:32px; line-height:1.52; margin:0; letter-spacing:-.6px}
+:lang(zh) h1 {line-height:1.24; letter-spacing:1px; font-size:84px}
+:lang(zh) p {letter-spacing:0}
+@media(max-width:700px) {
+  main { display:none }
+  .icon, iframe {left:50%}
+  header {padding:0 30px; gap:28px}
+  iframe {transform:scale(1.6) translateX(-50%)}
+  header svg:first-of-type {position:absolute; left:calc(50% - 117px)}
+}
+
+.desktop header {display:none}
+.desktop iframe {left:50%; top:251px; transform:translateX(-50%) scale(1.04); transform-origin:top center}
+.desktop main {position:static; text-align:center; margin:54px auto; max-width:none}
+.desktop .brand {display:none}
+.desktop h1 {font-size:64px; line-height:1.2; margin:0 0 17px; letter-spacing:-2px}
+.desktop:lang(zh) h1 {letter-spacing:1px}
+.desktop p {font-size:30px}
+</style>
+<body class="{{layout}}">
+<header>
+
+  <span style="flex:1"></span>
+  <svg viewBox="0 0 48 40"><rect x="2" y="9" width="38" height="22" rx="5" stroke-width="2"/><rect x="5" y="12" width="31" height="16" rx="3" stroke="none" fill="white"/><path d="M44 18v4"/></svg>
+  <div class="icon"><div class="dots"></div></div>
+  <svg viewBox="0 0 48 40"><path d="M4 13Q24 -3 44 13M11 21Q24 10 37 21M18 29Q24 24 30 29M24 36v0"/></svg>
+  <svg viewBox="0 0 48 40" stroke-width="2"><rect x="6" y="4" width="36" height="12" rx="6" style="stroke-width:2.5"/><rect x="6" y="24" width="36" height="12" rx="6" style="stroke-width:2.5"/><circle cx="13" cy="10" r="2"/><circle cx="35" cy="30" r="2"/></svg>
+  <span>9:41</span>
+</header>
+<main>
+  <div class="brand"><div class="dots"></div>NetDots</div>
+  <h1>{{title}}</h1>
+  <p>{{description}}</p>
+</main>
+{{frame}}
+<script>
+for (const grid of document.querySelectorAll('.dots')) grid.innerHTML = '<i></i>'.repeat(9)
+</script>

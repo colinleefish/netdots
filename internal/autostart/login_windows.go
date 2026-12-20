@@ -1,4 +1,4 @@
-package main
+package autostart
 
 import (
 	"errors"
@@ -8,12 +8,16 @@ import (
 
 const loginValueName = "NetDots"
 
-func setLaunchAtLogin(enabled bool) error {
+func SetEnabled(enabled bool) error {
 	key, _, err := registry.CreateKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Run`, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
 	defer key.Close()
+	return setLoginValue(key, enabled)
+}
+
+func setLoginValue(key registry.Key, enabled bool) error {
 	if !enabled {
 		err := key.DeleteValue(loginValueName)
 		if err != nil && !errors.Is(err, registry.ErrNotExist) {

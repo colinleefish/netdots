@@ -6,7 +6,9 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/colinleefish/netdots/internal/autostart"
 	"github.com/colinleefish/netdots/internal/monitor"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
@@ -16,11 +18,13 @@ var privacyHTML []byte
 
 const supportURL = "https://github.com/colinleefish/netdots/issues"
 
-const version = "0.1.3"
+//go:embed VERSION
+var version string
 
 // Backend owns the schedule independently of webview timers and visibility.
 type Backend struct {
-	manager *monitor.Manager
+	manager  *monitor.Manager
+	setLogin func(bool) error
 }
 
 func (b *Backend) ServiceStartup(ctx context.Context, _ application.ServiceOptions) error {
@@ -32,7 +36,10 @@ func (b *Backend) ServiceStartup(ctx context.Context, _ application.ServiceOptio
 	if err != nil {
 		return err
 	}
-	if err := setLaunchAtLogin(b.manager.Load().LaunchAtLogin); err != nil {
+	if b.setLogin == nil {
+		b.setLogin = autostart.SetEnabled
+	}
+	if err := b.setLogin(b.manager.Load().LaunchAtLogin); err != nil {
 		log.Printf("launch at login: %v", err)
 	}
 	return nil
@@ -45,18 +52,20 @@ func (b *Backend) ServiceShutdown() error {
 	return nil
 }
 
-func (b *Backend) Load() monitor.Config { return b.manager.Load() }
+func (b *Backend) EditorDefaults() monitor.Slot { return monitor.NewSlot() }
+func (b *Backend) Status() monitor.Status       { return b.manager.Status() }
+func (b *Backend) Load() monitor.Config         { return b.manager.Load() }
 func (b *Backend) Save(c monitor.Config) error {
 	if err := b.manager.Save(c); err != nil {
 		return err
 	}
-	return setLaunchAtLogin(c.LaunchAtLogin)
+	return b.setLogin(c.LaunchAtLogin)
 }
 func (b *Backend) Test(s monitor.Slot) (monitor.Result, error) { return b.manager.Test(s) }
 func (b *Backend) Snapshot() []monitor.Result                  { return b.manager.Snapshot() }
 func (b *Backend) Pause(paused bool) error                     { return b.manager.Pause(paused) }
 func (b *Backend) Paused() bool                                { return b.manager.Paused() }
-func (b *Backend) Version() string                             { return version }
+func (b *Backend) Version() string                             { return strings.TrimSpace(version) }
 
 func (b *Backend) OpenPrivacy() error {
 	dir, err := os.UserCacheDir()

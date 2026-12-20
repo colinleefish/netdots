@@ -1,9 +1,17 @@
 <script setup>
-import {computed, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
+import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
 import {backend, call} from './wails.js'
+import {monitorRow, occupied, outcomeText, resultLight} from './monitor.js'
+import {useSlotDrag} from './useSlotDrag.js'
+import {useStatus} from './useStatus.js'
 
-const kinds = ['TCP', 'Ping', 'HTTPS']
-const placeholders = {TCP: 'host:port', HTTPS: 'https://example.com', Ping: 'hostname or IP'}
+const kinds = ['PING', 'TCP', 'HTTP']
+const placeholders = {TCP: 'host:port', HTTP: 'https://example.com', PING: 'hostname or IP'}
+const targetErrors = {
+  TCP: 'Expected host:port.',
+  PING: 'Expected hostname or IP without port.',
+  HTTP: 'Expected an HTTP or HTTPS URL without credentials.'
+}
 const intervals = [1000, 5000, 10000, 30000, 60000]
 const emptySlot = () => ({enabled: false, name: '', kind: '', target: '', intervalMs: 0, timeoutMs: 0, slowAboveMs: 0})
 
@@ -16,94 +24,49 @@ const dialog = ref(null)
 const editing = ref(null)
 const detail = ref('')
 const detailLight = ref('u')
+const detailBad = ref(false)
+const targetShake = ref(false)
 const testing = ref(false)
-const notice = ref('')
 const pageError = ref('')
 const version = ref('')
 const reorderStatus = ref('')
-const dragFrom = ref(null)
-const dropTo = ref(null)
-const dragging = ref(false)
-const ghost = ref(null)
-let dragStart = null
-let suppressClick = false
 let editorHold = false
 let testSeq = 0
-const form = reactive({
-  enabled: true,
-  name: '',
-  kind: 'TCP',
-  target: '',
-  intervalMs: 10000,
-  timeoutMs: 4000,
-  slowAboveMs: 250
-})
+let restoreTimer = 0
+let statusBeforeError = null
+let holdBeforeError = false
+let fillingForm = false
+const targetDrafts = {}
+const newSlot = ref(null)
+const form = reactive(emptySlot())
 
 const square = computed(() => config.shape === 'square')
 const occupiedEditing = computed(() => editing.value !== null && occupied(config.slots[editing.value]))
-const trayStates = computed(() => slots.value.map(row => !row || !row.enabled || paused.value ? 'u' : row.state).join(''))
+const trayStates = computed(() => slots.value.map(row => row?.state ?? 'u').join(''))
+const {
+  displaySlots, dragFrom, dropTo, dragging, pressed, ghost, swapGhost,
+  onSlotPointerDown, onSlotPointerMove, onSlotPointerUp, onSlotPointerCancel, onSlotClick, onSlotKey
+} = useSlotDrag(slots, openSlot, swapSlots)
+const refresh = useStatus(apply, () => saving.value || pressed.value)
 
 function cloneConfig(next) {
   return JSON.parse(JSON.stringify(next))
-}
-function occupied(slot) {
-  return Boolean(slot?.name)
-}
-function lightState(row, result) {
-  if (!row || !row.enabled || paused.value) return 'u'
-  if (result?.state === 'healthy') return 'g'
-  if (result?.state === 'slow') return 'y'
-  if (result?.state === 'offline') return 'r'
-  return 'u'
-}
-function outcomeText(result) {
-  const error = result?.error || ''
-  if (error === 'timeout' || /timeout|deadline exceeded/i.test(error)) return 'Timeout'
-  if (error === 'reset' || /connection reset|forcibly closed/i.test(error)) return 'Reset'
-  if (error) return error
-  if (result?.state === 'offline') return 'Offline'
-  return result.latencyMs + ' ms'
-}
-function resultLight(result) {
-  if (result?.state === 'healthy') return 'g'
-  if (result?.state === 'slow') return 'y'
-  if (result?.state === 'offline') return 'r'
-  return 'u'
-}
-function valueText(row, result) {
-  if (!row) return 'Empty'
-  if (!row.enabled) return 'Disabled'
-  if (result?.checkedAt) return outcomeText(result)
-  if (paused.value || result?.state === 'paused') return 'Paused'
-  if (result?.state === 'stopped') return 'Stopped'
-  return 'Checking'
 }
 function timingLabel(ms) {
   if (ms < 1000) return ms + ' ms'
   if (ms === 1000) return '1 second'
   return ms / 1000 + ' seconds'
 }
-function apply(next, snap, isPaused) {
+function apply({config: next, results, paused: isPaused}) {
+  if (!newSlot.value) {
+    backend('EditorDefaults').then(defaults => { newSlot.value = defaults }).catch(console.error)
+  }
+  if (!version.value) backend('Version').then(v => { version.value = v }).catch(console.error)
   config.slots = next.slots
   config.shape = next.shape
   config.launchAtLogin = next.launchAtLogin
   paused.value = Boolean(isPaused)
-  slots.value = config.slots.map((slot, i) => {
-    if (!occupied(slot)) return null
-    const result = snap[i] || {}
-    return {
-      enabled: slot.enabled,
-      name: slot.name,
-      kind: slot.kind,
-      target: slot.target,
-      intervalMs: slot.intervalMs,
-      timeoutMs: slot.timeoutMs,
-      slowAboveMs: slot.slowAboveMs,
-      state: lightState(slot, result),
-      value: valueText(slot, result),
-      error: result.error || ''
-    }
-  })
+  slots.value = config.slots.map((slot, i) => monitorRow(slot, results[i], isPaused))
   if (editing.value !== null && !editorHold && slots.value[editing.value] && !dialog.value?.contains(document.activeElement)) {
     showEditorStatus(slots.value[editing.value])
   }
@@ -115,39 +78,76 @@ function describe(row) {
 }
 function showEditorStatus(row) {
   detail.value = describe(row)
-  detailLight.value = !row || !row.enabled || paused.value ? 'u' : row.state
+  detailLight.value = row?.state ?? 'u'
+  detailBad.value = false
 }
-async function refresh() {
-  if (saving.value || dragStart) return
-  const [next, snap, isPaused] = await Promise.all([backend('Load'), backend('Snapshot'), backend('Paused')])
-  apply(next, snap, isPaused)
+function editorErrorText(err, kind) {
+  const raw = String(err?.message || err).replace(/^slot \d+:\s*/i, '').trim()
+  if (targetErrors[kind] && /^(expected |invalid port|unsupported check)/i.test(raw)) return targetErrors[kind]
+  return raw
+}
+function rememberEditorStatus() {
+  if (statusBeforeError) return
+  statusBeforeError = {text: detail.value, light: detailLight.value}
+  holdBeforeError = editorHold
+}
+function clearEditorErrorTimer() {
+  if (!restoreTimer) return
+  clearTimeout(restoreTimer)
+  restoreTimer = 0
+}
+function restoreEditorStatus() {
+  restoreTimer = 0
+  if (editing.value === null) return
+  if (statusBeforeError) {
+    detail.value = statusBeforeError.text
+    detailLight.value = statusBeforeError.light
+  } else {
+    showEditorStatus(slots.value[editing.value])
+  }
+  detailBad.value = false
+  editorHold = holdBeforeError
+  statusBeforeError = null
+}
+function showEditorError(message) {
+  rememberEditorStatus()
+  editorHold = true
+  detail.value = message
+  detailLight.value = 'r'
+  detailBad.value = true
+  clearEditorErrorTimer()
+  restoreTimer = setTimeout(restoreEditorStatus, 3000)
+  if (Object.values(targetErrors).includes(message)) shakeTarget()
+}
+function shakeTarget() {
+  targetShake.value = false
+  nextTick(() => {
+    targetShake.value = true
+  })
+}
+function onTargetShakeEnd() {
+  targetShake.value = false
 }
 async function persist(next) {
   saving.value = true
   try {
     await backend('Save', cloneConfig(next))
+  } finally {
     saving.value = false
-    await refresh()
-  } catch (err) {
-    saving.value = false
-    throw err
   }
-}
-function fillForm(row) {
-  form.enabled = row?.enabled ?? true
-  form.name = row?.name || ''
-  form.kind = row?.kind || 'TCP'
-  form.target = row?.target || ''
-  form.intervalMs = row?.intervalMs || 10000
-  form.timeoutMs = row?.timeoutMs || 4000
-  form.slowAboveMs = row?.slowAboveMs || 250
+  await refresh()
 }
 function openSlot(i) {
   editing.value = i
   editorHold = false
-  fillForm(slots.value[i])
+  fillingForm = true
+  Object.assign(form, occupied(config.slots[i]) ? config.slots[i] : newSlot.value)
+  for (const kind of kinds) targetDrafts[kind] = ''
+  targetDrafts[form.kind] = form.target
+  fillingForm = false
+  clearEditorErrorTimer()
+  statusBeforeError = null
   showEditorStatus(slots.value[i])
-  notice.value = ''
   dialog.value.showModal()
 }
 function closeSlot() {
@@ -158,6 +158,10 @@ function onDialogClose() {
   editorHold = false
   testing.value = false
   testSeq++
+  clearEditorErrorTimer()
+  detailBad.value = false
+  targetShake.value = false
+  statusBeforeError = null
 }
 function currentSlot() {
   return {
@@ -172,33 +176,35 @@ function currentSlot() {
 }
 async function saveSlot() {
   const i = editing.value
-  const next = cloneConfig({slots: config.slots, shape: config.shape, launchAtLogin: config.launchAtLogin})
+  const next = cloneConfig(config)
   next.slots[i] = currentSlot()
   try {
     await persist(next)
     closeSlot()
   } catch (err) {
-    notice.value = String(err?.message || err)
+    showEditorError(editorErrorText(err, form.kind))
   }
 }
 async function clearSlot() {
   const i = editing.value
-  const next = cloneConfig({slots: config.slots, shape: config.shape, launchAtLogin: config.launchAtLogin})
+  const next = cloneConfig(config)
   next.slots[i] = emptySlot()
   try {
     await persist(next)
     closeSlot()
   } catch (err) {
-    notice.value = String(err?.message || err)
+    showEditorError(editorErrorText(err, form.kind))
   }
 }
 async function testSlot() {
   if (testing.value || editing.value === null) return
   const seq = ++testSeq
   const slotIndex = editing.value
+  rememberEditorStatus()
+  clearEditorErrorTimer()
+  detailBad.value = false
   editorHold = true
   testing.value = true
-  notice.value = ''
   detail.value = 'Slot ' + (slotIndex + 1) + ' · Checking'
   detailLight.value = 'u'
   await new Promise(resolve => setTimeout(resolve, 1000))
@@ -206,12 +212,13 @@ async function testSlot() {
   try {
     const result = await backend('Test', currentSlot())
     if (seq !== testSeq || editing.value !== slotIndex) return
+    statusBeforeError = null
+    holdBeforeError = true
     detail.value = 'Slot ' + (slotIndex + 1) + ' · ' + outcomeText(result)
     detailLight.value = resultLight(result)
   } catch (err) {
     if (seq !== testSeq || editing.value !== slotIndex) return
-    detail.value = String(err?.message || err)
-    detailLight.value = 'r'
+    showEditorError(editorErrorText(err, form.kind))
   } finally {
     if (seq === testSeq) testing.value = false
   }
@@ -261,81 +268,9 @@ async function openSupport() {
 function slotName(i) {
   return slots.value[i]?.name || 'slot ' + (i + 1)
 }
-function resetDrag() {
-  dragStart = null
-  dragging.value = false
-  dragFrom.value = null
-  dropTo.value = null
-  ghost.value = null
-}
-function slotAt(x, y) {
-  const node = document.elementFromPoint(x, y)?.closest('[data-slot]')
-  return node ? Number(node.dataset.slot) : null
-}
-function onSlotPointerDown(i, event) {
-  if (event.button !== 0) return
-  const box = event.currentTarget.getBoundingClientRect()
-  dragStart = {
-    i,
-    x: event.clientX,
-    y: event.clientY,
-    id: event.pointerId,
-    ox: event.clientX - box.left,
-    oy: event.clientY - box.top,
-    w: box.width,
-    h: box.height
-  }
-  event.currentTarget.setPointerCapture(event.pointerId)
-}
-function onSlotPointerMove(event) {
-  if (!dragStart || event.pointerId !== dragStart.id) return
-  const dx = event.clientX - dragStart.x
-  const dy = event.clientY - dragStart.y
-  if (!dragging.value && dx * dx + dy * dy < 36) return
-  dragging.value = true
-  dragFrom.value = dragStart.i
-  dropTo.value = slotAt(event.clientX, event.clientY)
-  const row = slots.value[dragStart.i]
-  ghost.value = {
-    x: event.clientX,
-    y: event.clientY,
-    ox: dragStart.ox,
-    oy: dragStart.oy,
-    w: dragStart.w,
-    h: dragStart.h,
-    name: row?.name || '',
-    kind: row?.kind || '',
-    value: row?.value || '',
-    state: row && row.enabled && !paused.value ? row.state : 'u',
-    empty: !row
-  }
-}
-async function onSlotPointerUp(event) {
-  if (!dragStart || event.pointerId !== dragStart.id) return
-  const from = dragStart.i
-  const to = dragging.value ? slotAt(event.clientX, event.clientY) : null
-  const moved = dragging.value
-  resetDrag()
-  if (!moved) return
-  suppressClick = true
-  if (to === null || to === from) return
-  await swapSlots(from, to)
-}
-function onSlotPointerCancel(event) {
-  if (!dragStart || event.pointerId !== dragStart.id) return
-  if (dragging.value) suppressClick = true
-  resetDrag()
-}
-function onSlotClick(i) {
-  if (suppressClick) {
-    suppressClick = false
-    return
-  }
-  openSlot(i)
-}
 async function swapSlots(a, b) {
   if (a === b || saving.value) return
-  const next = cloneConfig({slots: config.slots, shape: config.shape, launchAtLogin: config.launchAtLogin})
+  const next = cloneConfig(config)
   const left = slotName(a)
   const right = slotName(b)
   ;[next.slots[a], next.slots[b]] = [next.slots[b], next.slots[a]]
@@ -348,23 +283,6 @@ async function swapSlots(a, b) {
     pageError.value = String(err?.message || err)
   }
 }
-async function onSlotKey(i, event) {
-  if (event.key === 'Escape') {
-    if (dragStart) {
-      suppressClick = dragging.value
-      resetDrag()
-      return
-    }
-  }
-  if (!event.altKey) return
-  const step = {ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3}[event.key]
-  if (!step) return
-  const next = i + step
-  if (next < 0 || next > 8) return
-  if ((event.key === 'ArrowLeft' && i % 3 === 0) || (event.key === 'ArrowRight' && i % 3 === 2)) return
-  event.preventDefault()
-  await swapSlots(i, next)
-}
 function outside(event, node) {
   const box = node.getBoundingClientRect()
   return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom
@@ -376,32 +294,26 @@ function bindLightDismiss(node) {
   node.addEventListener('pointerup', event => { if (pressedOutside && outside(event, node)) node.close() })
 }
 
+watch(() => form.kind, (kind, prev) => {
+  if (fillingForm || editing.value === null || !prev || kind === prev) return
+  targetDrafts[prev] = form.target
+  form.target = targetDrafts[kind] || ''
+}, {flush: 'sync'})
+
 watch([trayStates, square], ([states, isSquare]) => {
   call('Preview', states, isSquare).catch(console.error)
 })
 
-let timer
-onMounted(async () => {
+onMounted(() => {
   bindLightDismiss(dialog.value)
   window.wails?.Events?.On('show-page', event => {
     const next = event?.data
     if (next === 'dashboard' || next === 'settings') page.value = next
   })
-  for (let i = 0; i < 20; i++) {
-    try {
-      version.value = await backend('Version')
-      await refresh()
-      timer = setInterval(() => refresh().catch(console.error), 500)
-      return
-    } catch (err) {
-      if (i === 19) throw err
-      await new Promise(resolve => setTimeout(resolve, 100))
-    }
-  }
 })
 onUnmounted(() => {
-  clearInterval(timer)
   testSeq++
+  clearEditorErrorTimer()
 })
 </script>
 
@@ -433,18 +345,19 @@ onUnmounted(() => {
     <main v-if="page === 'dashboard'">
       <h2>Dashboard</h2>
       <p id="grid-hint">Click to edit, drag to swap</p>
-      <div id="grid" role="group" aria-label="Monitor positions" aria-describedby="grid-hint" :class="{dragging}">
+      <div id="grid" role="group" aria-label="Monitor positions" aria-describedby="grid-hint" :class="{dragging, pressed}">
         <div
-          v-for="(row, i) in slots"
+          v-for="(row, i) in displaySlots"
           :key="i"
           class="cell"
-          :class="{source: dragFrom === i, drop: dropTo === i && dragFrom !== i}"
+          :class="{source: dragFrom === i, drop: dropTo === i && dragFrom !== i, filled: Boolean(row)}"
           :data-slot="i"
         >
           <button
             type="button"
             :class="{empty: !row}"
-            :aria-label="row ? row.name + ', ' + row.kind + ', ' + row.value : 'Add monitor in slot ' + (i + 1)"
+            :disabled="!newSlot && !slots[i]"
+            :aria-label="slots[i] ? slots[i].name + ', ' + slots[i].kind + ', ' + slots[i].value : 'Add monitor in slot ' + (i + 1)"
             @pointerdown="onSlotPointerDown(i, $event)"
             @pointermove="onSlotPointerMove"
             @pointerup="onSlotPointerUp"
@@ -453,7 +366,7 @@ onUnmounted(() => {
             @click="onSlotClick(i)"
             @keydown="onSlotKey(i, $event)"
           >
-            <i class="light" :class="row && row.enabled && !paused ? row.state : 'u'"></i>
+            <i class="light" :class="row?.state ?? 'u'"></i>
             <span v-if="row" class="name">{{ row.name }}</span>
             <small v-if="row"><span class="kind">{{ row.kind }}</span><span class="sep" aria-hidden="true">|</span>{{ row.value }}</small>
           </button>
@@ -471,6 +384,17 @@ onUnmounted(() => {
         <span v-if="ghost.name" class="name">{{ ghost.name }}</span>
         <small v-if="ghost.name"><span class="kind">{{ ghost.kind }}</span><span class="sep" aria-hidden="true">|</span>{{ ghost.value }}</small>
       </div>
+      <div
+        v-if="swapGhost"
+        class="drag-ghost swap-ghost"
+        :class="{empty: swapGhost.empty, moving: swapGhost.moving}"
+        aria-hidden="true"
+        :style="{left: swapGhost.x + 'px', top: swapGhost.y + 'px', width: swapGhost.w + 'px', height: swapGhost.h + 'px'}"
+      >
+        <i class="light" :class="swapGhost.state"></i>
+        <span v-if="swapGhost.name" class="name">{{ swapGhost.name }}</span>
+        <small v-if="swapGhost.name"><span class="kind">{{ swapGhost.kind }}</span><span class="sep" aria-hidden="true">|</span>{{ swapGhost.value }}</small>
+      </div>
     </main>
 
     <section v-else>
@@ -479,13 +403,13 @@ onUnmounted(() => {
       <div class="choices">
         <button type="button" :aria-pressed="!square" @click="setShape('circle')">
           <span class="sample">
-            <i v-for="(row, i) in slots" :key="i" class="light" :class="row && row.enabled && !paused ? row.state : ''"></i>
+            <i v-for="(row, i) in slots" :key="i" class="light" :class="row?.state ?? 'u'"></i>
           </span>
           Circle
         </button>
         <button type="button" :aria-pressed="square" @click="setShape('square')">
           <span class="sample">
-            <i v-for="(row, i) in slots" :key="i" class="light" :class="row && row.enabled && !paused ? row.state : ''"></i>
+            <i v-for="(row, i) in slots" :key="i" class="light" :class="row?.state ?? 'u'"></i>
           </span>
           Square
         </button>
@@ -505,11 +429,10 @@ onUnmounted(() => {
           <h1 id="slot-title">{{ form.name || 'New monitor' }}</h1>
           <button type="button" class="icon" aria-label="Close" @click="closeSlot">×</button>
         </header>
-        <p id="detail" role="status" :aria-busy="testing ? 'true' : undefined">
+        <p id="detail" role="status" :class="{bad: detailBad}" :aria-busy="testing ? 'true' : undefined">
           <i class="light" :class="detailLight" aria-hidden="true"></i>
           <span>{{ detail }}</span>
         </p>
-        <p v-if="notice" id="notice" role="status">{{ notice }}</p>
         <div class="group">
           <label>Enabled<input v-model="form.enabled" type="checkbox" role="switch"></label>
           <label>Name<input v-model="form.name" required maxlength="24" placeholder="Monitor name" autofocus></label>
@@ -518,7 +441,7 @@ onUnmounted(() => {
               <label v-for="kind in kinds" :key="kind"><input v-model="form.kind" type="radio" :value="kind">{{ kind }}</label>
             </div>
           </div>
-          <label>Target<input class="mono" v-model="form.target" required autocomplete="off" spellcheck="false" :placeholder="placeholders[form.kind]"></label>
+          <label>Target<input class="mono" :class="{shake: targetShake}" v-model="form.target" required autocomplete="off" spellcheck="false" :placeholder="placeholders[form.kind]" :aria-invalid="detailBad && detail === targetErrors[form.kind] ? 'true' : undefined" @animationend="onTargetShakeEnd"></label>
         </div>
         <div class="group">
           <label>Check interval

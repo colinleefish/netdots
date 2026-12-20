@@ -40,6 +40,10 @@ func Open(parent context.Context, path string) (*Manager, error) {
 func (m *Manager) Load() Config {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.configLocked()
+}
+
+func (m *Manager) configLocked() Config {
 	c := m.config
 	c.Slots = slices.Clone(c.Slots)
 	return c
@@ -86,8 +90,7 @@ func (m *Manager) Pause(paused bool) error {
 		return err
 	}
 	m.paused = paused
-	c := m.config
-	c.Slots = slices.Clone(c.Slots)
+	c := m.configLocked()
 	m.mu.Unlock()
 	m.apply(c)
 	return nil
@@ -124,6 +127,11 @@ func (m *Manager) stopStale(c Config) []*worker {
 	var stopping []*worker
 	for i, s := range c.Slots {
 		enabled := s.Enabled && !m.paused && m.ctx.Err() == nil
+		// A reading belongs to the check, even when its worker is paused.
+		sameTarget := i < len(m.config.Slots) && m.config.Slots[i].Kind == s.Kind && m.config.Slots[i].Target == s.Target
+		if !sameTarget {
+			m.last[i] = Result{}
+		}
 		old := m.workers[i]
 		if old == nil {
 			continue
@@ -131,7 +139,7 @@ func (m *Manager) stopStale(c Config) []*worker {
 		if enabled && m.config.Slots[i] == s {
 			continue
 		}
-		if r := old.latest.Load(); r != nil {
+		if r := old.latest.Load(); sameTarget && r != nil {
 			m.last[i] = *r
 		}
 		old.cancel()
@@ -174,6 +182,23 @@ func (w *worker) run(ctx context.Context, s Slot) {
 func (m *Manager) Snapshot() []Result {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.snapshotLocked()
+}
+
+type Status struct {
+	Config  Config   `json:"config"`
+	Results []Result `json:"results"`
+	Paused  bool     `json:"paused"`
+}
+
+// Status keeps each reading paired with the configuration that produced it.
+func (m *Manager) Status() Status {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return Status{Config: m.configLocked(), Results: m.snapshotLocked(), Paused: m.paused}
+}
+
+func (m *Manager) snapshotLocked() []Result {
 	out := make([]Result, Size)
 	for i, s := range m.config.Slots {
 		switch {

@@ -1,4 +1,4 @@
-package main
+package autostart
 
 import (
 	"os"
@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-func setLaunchAtLogin(enabled bool) error {
+func SetEnabled(enabled bool) error {
 	path, err := autostartPath()
 	if err != nil {
 		return err

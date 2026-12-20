@@ -12,7 +12,7 @@ This configuration stays on your Mac. You can delete it by removing NetDots and 
 
 ## Network checks
 
-When a slot is enabled, NetDots contacts the target you entered. A TCP check opens a connection to the host and port. A Ping check sends an ICMP echo to the hostname or IP address. An HTTPS check requests the URL and reads the response headers. Those requests go to the hosts you chose. They do not go to the developer.
+On first launch, NetDots automatically checks nine preset targets. You can change, disable or remove them. Test sends a single request even when scheduled checks are paused. TCP opens a connection to the host and port. PING sends an ICMP echo. HTTP checks use GET over HTTP or HTTPS, read and discard the response body, and do not follow redirects. These checks go to the configured targets.
 
 Do not put passwords or tokens in a target URL. The configuration file stores targets in plain text.
 
@@ -35,5 +35,4 @@ If this policy changes, the updated text will be posted at the same URL, with a 
 ## Contact
 
 GUANGHUI LI  
-Email: replace-with-your-support-email  
 Web: https://github.com/colinleefish/netdots

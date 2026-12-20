@@ -1,8 +1,4 @@
-# Homebrew 收录准备
-
-NetDots 是带窗口的 Mac 应用，Homebrew 应收成 cask，不应做成从源码编译的 formula。
-
-官方仓库 `homebrew/cask` 现在还收不了这个项目。GitHub 仓库 `colinleefish/netdots` 创建于 2026 年 12 月 20 日，目前是 0 star、0 fork、0 watcher。官方政策要求仓库通常满 30 天，并且达到公开关注门槛。仓库所有者自己提交时，门槛更高，通常要 225 star，或 90 fork / 90 watcher。未达到门槛时，先用个人 tap。
+# Homebrew 发行
 
 ## 个人 tap
 
@@ -16,7 +12,7 @@ brew install --cask colinleefish/netdots/netdots
 
 Homebrew 7 默认要求信任非官方 tap。上面这条完整 cask 名称会自动添加 tap，并且只信任 `netdots`。如果先执行 `brew tap colinleefish/netdots`，再执行 `brew install --cask netdots`，Homebrew 会拒绝加载，需要先信任这个 cask。
 
-本机已有证书 `Developer ID Application: GUANGHUI LI (N4YPJBRBN4)`。公证凭据使用 keychain profile `rmb-notary`。
+维护者本机签名证书 `Developer ID Application: GUANGHUI LI (N4YPJBRBN4)`。公证凭据使用 keychain profile `rmb-notary`。
 
 ## 本机 tap
 

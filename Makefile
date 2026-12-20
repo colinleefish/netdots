@@ -1,14 +1,20 @@
-.PHONY: frontend run test build mac dist mas icon
+.PHONY: bundle frontend run test build mac dist mas icon
+ifeq ($(shell go env GOOS),darwin)
 export MACOSX_DEPLOYMENT_TARGET := 13.0
-VERSION := 0.1.3
+CGO_CFLAGS ?= -O2 -g
+export CGO_CFLAGS += -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
+GO_LINK_FLAGS := -ldflags=-extldflags=-mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
+endif
+VERSION := $(shell cat VERSION)
 frontend:
 	cd frontend && npm ci && npm run build
 run: frontend
-	go run .
+	go run $(GO_LINK_FLAGS) .
 test: frontend
-	go test ./...
+	cd frontend && npm test
+	go test $(GO_LINK_FLAGS) ./...
 build: frontend
-	go build -trimpath -tags production -o bin/NetDots .
+	go build $(GO_LINK_FLAGS) -trimpath -tags production -o bin/NetDots .
 icon: build/NetDots.icns
 build/NetDots.icns: store/app-store/icon/AppIcon-1024.png
 	rm -rf build/NetDots.iconset
@@ -25,26 +31,19 @@ build/NetDots.icns: store/app-store/icon/AppIcon-1024.png
 	sips -z 1024 1024 $< --out build/NetDots.iconset/icon_512x512@2x.png
 	iconutil -c icns build/NetDots.iconset -o $@
 	rm -rf build/NetDots.iconset
-mac: build icon
+bundle: build icon
 	rm -rf bin/NetDots.app
 	mkdir -p bin/NetDots.app/Contents/MacOS bin/NetDots.app/Contents/Resources
 	cp bin/NetDots bin/NetDots.app/Contents/MacOS/
-	cp build/Info.plist bin/NetDots.app/Contents/
+	sed 's/@VERSION@/$(VERSION)/g' build/Info.plist > bin/NetDots.app/Contents/Info.plist
+	plutil -lint bin/NetDots.app/Contents/Info.plist
 	cp build/NetDots.icns bin/NetDots.app/Contents/Resources/
+mac: bundle
 	codesign --force --sign - --entitlements build/NetDots.entitlements bin/NetDots.app
-dist: build icon
-	rm -rf bin/NetDots.app dist
-	mkdir -p bin/NetDots.app/Contents/MacOS bin/NetDots.app/Contents/Resources dist
-	cp bin/NetDots bin/NetDots.app/Contents/MacOS/
-	cp build/Info.plist bin/NetDots.app/Contents/
-	cp build/NetDots.icns bin/NetDots.app/Contents/Resources/
+dist: bundle
+	mkdir -p dist
 	security unlock-keychain -p "$$(cat $(HOME)/colinleefish.sync/developer-id-signing/netdots-sign.keychain-pass)" $(HOME)/Library/Keychains/netdots-sign.keychain-db
 	codesign --force --options runtime --timestamp --sign "Developer ID Application: GUANGHUI LI (N4YPJBRBN4)" --keychain $(HOME)/Library/Keychains/netdots-sign.keychain-db --entitlements build/NetDots.entitlements bin/NetDots.app
 	ditto -c -k --keepParent bin/NetDots.app dist/NetDots-$(VERSION)-macOS.zip
-mas: build icon
-	rm -rf bin/NetDots.app
-	mkdir -p bin/NetDots.app/Contents/MacOS bin/NetDots.app/Contents/Resources
-	cp bin/NetDots bin/NetDots.app/Contents/MacOS/
-	cp build/Info.plist bin/NetDots.app/Contents/
-	cp build/NetDots.icns bin/NetDots.app/Contents/Resources/
+mas: bundle
 	codesign --force --options runtime --entitlements build/NetDots.mas.entitlements --sign "Apple Development: GUANGHUI LI (NXYVGWZK69)" bin/NetDots.app

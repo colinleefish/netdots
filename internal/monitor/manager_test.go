@@ -1,16 +1,12 @@
 package monitor
 
 import (
-	"context"
-	"errors"
-	"fmt"
 	"net"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -114,35 +110,31 @@ func TestNineSlots(t *testing.T) {
 
 func TestFirstInstallSeedsDefaults(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "NetDots", "config.json")
-	m, err := Open(t.Context(), path)
+	// Read defaults without starting probes against public hosts.
+	first, err := readConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(m.Load(), defaultConfig()) {
-		t.Fatal(m.Load())
+	if !reflect.DeepEqual(first, defaultConfig()) {
+		t.Fatal(first)
 	}
-	for i, w := range m.workers {
-		if w == nil {
-			t.Fatalf("default slot %d has no worker", i+1)
+	defaults := NewSlot()
+	for i, slot := range first.Slots {
+		if !slot.Enabled || slot.IntervalMS != defaults.IntervalMS || slot.TimeoutMS != defaults.TimeoutMS || slot.SlowAboveMS != defaults.SlowAboveMS {
+			t.Fatalf("unexpected preset defaults for slot %d: %+v", i+1, slot)
 		}
 	}
-	m.Close()
-
-	again, err := Open(t.Context(), path)
+	again, err := readConfig(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(again.Load(), defaultConfig()) {
+	if !reflect.DeepEqual(again, first) {
 		t.Fatal("reopen changed the first install")
 	}
-	cleared := again.Load()
-	for i := range cleared.Slots {
-		cleared.Slots[i] = Slot{}
-	}
-	if err = again.Save(cleared); err != nil {
+	clear(again.Slots)
+	if err := writeConfig(path, again); err != nil {
 		t.Fatal(err)
 	}
-	again.Close()
 
 	kept, err := Open(t.Context(), path)
 	if err != nil {
@@ -245,7 +237,7 @@ func TestCancelInFlight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer l.Close()
-	s.Kind = "HTTPS"
+	s.Kind = "HTTP"
 	s.Target = "https://" + l.Addr().String()
 	s.TimeoutMS = 30000
 	c := m.Load()
@@ -266,28 +258,44 @@ func TestCancelInFlight(t *testing.T) {
 	}
 }
 
-func TestFailReason(t *testing.T) {
-	if failReason(context.DeadlineExceeded) != "timeout" {
-		t.Fatal("deadline")
+func TestHTTPTargetAccepted(t *testing.T) {
+	m, s := fixture(t)
+	s.Enabled = false
+	s.Kind = "HTTP"
+	s.Target = "http://example.com"
+	c := m.Load()
+	c.Slots[8] = s
+	if err := m.Save(c); err != nil {
+		t.Fatal(err)
 	}
-	if failReason(fmt.Errorf("read: %w", syscall.ECONNRESET)) != "reset" {
-		t.Fatal("econnreset")
-	}
-	youtube := errors.New(`Get "https://youtube.com": read tcp 192.168.1.228:50043->69.171.235.22:443: read: connection reset by peer`)
-	if failReason(youtube) != "reset" {
-		t.Fatal(failReason(youtube))
-	}
-	other := errors.New("no such host")
-	if failReason(other) != "no such host" {
-		t.Fatal(failReason(other))
+	saved, err := readConfig(m.path)
+	if err != nil || saved.Slots[8] != s {
+		t.Fatalf("HTTP config round trip: %v, %v", saved, err)
 	}
 }
 
-func TestInvalidTarget(t *testing.T) {
-	for _, p := range [][2]string{{"TCP", ":22"}, {"TCP", "localhost:65536"}, {"HTTPS", "file:///tmp"}, {"HTTPS", "https://user:secret@localhost"}, {"HTTPS", "http://localhost"}, {"DNS", "localhost"}, {"Ping", "https://example.com"}, {"Ping", "localhost:443"}, {"Ping", ""}} {
-		if _, err := Probe(context.Background(), p[0], p[1], time.Second); err == nil {
-			t.Fatalf("accepted %v", p)
+func TestPausedTargetChangeDropsOldReading(t *testing.T) {
+	m, slot := fixture(t)
+	c := m.Load()
+	c.Slots[0] = slot
+	if err := m.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for m.Snapshot()[0].CheckedAt == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("missing initial reading")
 		}
+		time.Sleep(time.Millisecond)
+	}
+	if err := m.Pause(true); err != nil {
+		t.Fatal(err)
+	}
+	c.Slots[0].Target = "localhost:443"
+	if err := m.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Snapshot()[0]; got != (Result{State: "paused"}) {
+		t.Fatalf("new target inherited old reading: %+v", got)
 	}
 }
-

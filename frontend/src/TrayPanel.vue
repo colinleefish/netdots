@@ -1,50 +1,21 @@
 <script setup>
 import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {backend, call} from './wails.js'
+import {monitorRow} from './monitor.js'
+import {useStatus} from './useStatus.js'
+import {call} from './wails.js'
 
 const paused = ref(false)
 const shape = ref('circle')
-const cells = ref(Array.from({length: 9}, () => ({name: 'Empty', kind: '', state: 'u', value: ''})))
-const square = computed(() => shape.value === 'square')
-let timer
+const emptyCell = () => ({name: 'Empty', kind: '', state: 'u', value: ''})
+const cells = ref(Array.from({length: 9}, emptyCell))
 
-function occupied(slot) {
-  return Boolean(slot?.name)
-}
-function lightState(slot, result) {
-  if (!occupied(slot) || !slot.enabled || paused.value) return 'u'
-  if (result?.state === 'healthy') return 'g'
-  if (result?.state === 'slow') return 'y'
-  if (result?.state === 'offline') return 'r'
-  return 'u'
-}
-function outcomeText(result) {
-  const error = result?.error || ''
-  if (error === 'timeout' || /timeout|deadline exceeded/i.test(error)) return 'Timeout'
-  if (error === 'reset' || /connection reset|forcibly closed/i.test(error)) return 'Reset'
-  if (error) return error
-  if (result?.state === 'offline') return 'Offline'
-  return result.latencyMs + ' ms'
-}
-function valueText(slot, result) {
-  if (!occupied(slot)) return ''
-  if (!slot.enabled) return 'Disabled'
-  if (result?.checkedAt) return outcomeText(result)
-  if (paused.value || result?.state === 'paused') return 'Paused'
-  if (result?.state === 'stopped') return 'Stopped'
-  return 'Checking'
-}
-async function refresh() {
-  const [config, snap, isPaused] = await Promise.all([backend('Load'), backend('Snapshot'), backend('Paused')])
-  paused.value = Boolean(isPaused)
+const square = computed(() => shape.value === 'square')
+useStatus(({config, results, paused: isPaused}) => {
+  paused.value = isPaused
   shape.value = config.shape
-  cells.value = config.slots.map((slot, i) => ({
-    name: occupied(slot) ? slot.name : 'Empty',
-    kind: occupied(slot) ? slot.kind : '',
-    state: lightState(slot, snap[i]),
-    value: valueText(slot, snap[i])
-  }))
-}
+  cells.value = config.slots.map((slot, i) => monitorRow(slot, results[i], isPaused) ?? emptyCell())
+})
+
 function openDashboard() {
   call('OpenDashboard').catch(console.error)
 }
@@ -52,21 +23,10 @@ function quit() {
   call('Quit').catch(console.error)
 }
 
-onMounted(async () => {
+onMounted(() => {
   document.body.classList.add('tray')
-  for (let i = 0; i < 20; i++) {
-    try {
-      await refresh()
-      timer = setInterval(() => refresh().catch(console.error), 500)
-      return
-    } catch (err) {
-      if (i === 19) throw err
-      await new Promise(resolve => setTimeout(resolve, 100))
-    }
-  }
 })
 onUnmounted(() => {
-  clearInterval(timer)
   document.body.classList.remove('tray')
 })
 </script>

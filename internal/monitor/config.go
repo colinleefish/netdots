@@ -20,10 +20,18 @@ type Config struct {
 	LaunchAtLogin bool   `json:"launchAtLogin"`
 }
 
+type Kind string
+
+const (
+	KindPING Kind = "PING"
+	KindTCP  Kind = "TCP"
+	KindHTTP Kind = "HTTP"
+)
+
 type Slot struct {
 	Enabled     bool   `json:"enabled"`
 	Name        string `json:"name"`
-	Kind        string `json:"kind"`
+	Kind        Kind   `json:"kind"`
 	Target      string `json:"target"`
 	IntervalMS  int    `json:"intervalMs"`
 	TimeoutMS   int    `json:"timeoutMs"`
@@ -46,25 +54,25 @@ func (s Slot) Validate() error {
 	return validateTarget(s.Kind, s.Target)
 }
 
-func validateTarget(kind, target string) error {
+func validateTarget(kind Kind, target string) error {
 	var port string
 	switch kind {
-	case "TCP":
+	case KindTCP:
 		host, p, err := net.SplitHostPort(target)
 		if err != nil || host == "" || strings.ContainsAny(host, " /\t\r\n") {
 			return errors.New("expected host:port")
 		}
 		port = p
-	case "HTTPS":
+	case KindHTTP:
 		u, err := url.Parse(target)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
-			return errors.New("expected https:// URL without credentials")
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || strings.HasSuffix(u.Host, ":") {
+			return errors.New("expected http or https URL without credentials")
 		}
 		port = u.Port()
 		if port == "" {
 			return nil
 		}
-	case "Ping":
+	case KindPING:
 		return validatePingTarget(target)
 	default:
 		return errors.New("unsupported check")
@@ -116,25 +124,29 @@ func (c Config) validate() error {
 	return nil
 }
 
+// NewSlot supplies the same timing defaults to the editor and first launch.
+func NewSlot() Slot {
+	return Slot{Enabled: true, Kind: KindTCP, IntervalMS: 10000, TimeoutMS: 2000, SlowAboveMS: 200}
+}
+
 func defaultConfig() Config {
-	slot := func(name, kind, target string) Slot {
-		return Slot{
-			Enabled: true, Name: name, Kind: kind, Target: target,
-			IntervalMS: 10000, TimeoutMS: 2000, SlowAboveMS: 200,
-		}
+	slot := func(name string, kind Kind, target string) Slot {
+		s := NewSlot()
+		s.Name, s.Kind, s.Target = name, kind, target
+		return s
 	}
 	return Config{
 		Shape: "circle",
 		Slots: []Slot{
-			slot("AliDNS", "Ping", "223.5.5.5"),
-			slot("DNSPod", "Ping", "119.29.29.29"),
-			slot("Google DNS", "Ping", "8.8.8.8"),
-			slot("Baidu", "TCP", "www.baidu.com:443"),
-			slot("Apple", "TCP", "www.apple.com:443"),
-			slot("GitHub", "TCP", "github.com:443"),
-			slot("Baidu Web", "HTTPS", "https://www.baidu.com"),
-			slot("Apple Web", "HTTPS", "https://www.apple.com"),
-			slot("GitHub Web", "HTTPS", "https://github.com"),
+			slot("AliDNS", KindPING, "223.5.5.5"),
+			slot("DNSPod", KindPING, "119.29.29.29"),
+			slot("Google DNS", KindPING, "8.8.8.8"),
+			slot("Baidu", KindTCP, "www.baidu.com:443"),
+			slot("Apple", KindTCP, "www.apple.com:443"),
+			slot("GitHub", KindTCP, "github.com:443"),
+			slot("Baidu Web", KindHTTP, "https://www.baidu.com"),
+			slot("Apple Web", KindHTTP, "https://www.apple.com"),
+			slot("GitHub Web", KindHTTP, "https://github.com"),
 		},
 	}
 }

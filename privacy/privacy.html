@@ -18,7 +18,7 @@
   <p>NetDots stores monitor names, check types, targets, intervals, timeouts, appearance, and the launch-at-login choice in a local configuration file. On macOS that file is usually <code>~/Library/Application Support/NetDots/config.json</code>. A Mac App Store build stores the same file inside the app sandbox container.</p>
   <p>This configuration stays on your Mac. You can delete it by removing NetDots and deleting that file.</p>
   <h2>Network checks</h2>
-  <p>When a slot is enabled, NetDots contacts the target you entered. A TCP check opens a connection to the host and port. A Ping check sends an ICMP echo to the hostname or IP address. An HTTPS check requests the URL and reads the response headers. Those requests go to the hosts you chose. They do not go to the developer.</p>
+  <p>On first launch, NetDots automatically checks nine preset targets. You can change, disable or remove them. Test sends a single request even when scheduled checks are paused. TCP opens a connection to the host and port. PING sends an ICMP echo. HTTP checks use GET over HTTP or HTTPS, read and discard the response body, and do not follow redirects. These checks go to the configured targets.</p>
   <p>Do not put passwords or tokens in a target URL. The configuration file stores targets in plain text.</p>
   <h2>Data the developer does not collect</h2>
   <p>The developer does not operate a NetDots server. The app does not create accounts, show ads, or include analytics. The developer does not receive your configuration, check results, or usage history.</p>

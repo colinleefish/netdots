@@ -13,8 +13,8 @@ import (
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
-// Probe measures TCP connect, HTTPS response headers, or ICMP echo latency.
-func Probe(ctx context.Context, kind, target string, timeout time.Duration) (int64, error) {
+// Probe measures TCP connect, a full HTTP(S) GET without redirects, or ICMP echo latency.
+func Probe(ctx context.Context, kind Kind, target string, timeout time.Duration) (int64, error) {
 	if err := validateTarget(kind, target); err != nil {
 		return 0, err
 	}
@@ -22,13 +22,13 @@ func Probe(ctx context.Context, kind, target string, timeout time.Duration) (int
 	defer cancel()
 	start := time.Now()
 	switch kind {
-	case "TCP":
+	case KindTCP:
 		conn, err := new(net.Dialer).DialContext(ctx, "tcp", target)
 		if err != nil {
 			return 0, err
 		}
 		conn.Close()
-	case "HTTPS":
+	case KindHTTP:
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 		if err != nil {
 			return 0, err
@@ -48,7 +48,7 @@ func Probe(ctx context.Context, kind, target string, timeout time.Duration) (int
 		if closeErr != nil {
 			return 0, closeErr
 		}
-	case "Ping":
+	case KindPING:
 		if err := pingHost(ctx, target); err != nil {
 			return 0, err
 		}

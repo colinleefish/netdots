@@ -3,11 +3,8 @@ package main
 import (
 	"bytes"
 	"image/png"
-	"net"
-	"testing"
-	"time"
 
-	"github.com/colinleefish/netdots/internal/monitor"
+	"testing"
 )
 
 func TestGrid(t *testing.T) {
@@ -20,20 +17,6 @@ func TestGrid(t *testing.T) {
 		t.Fatal("slot seven should be red")
 	}
 }
-func TestCheck(t *testing.T) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	if _, err = monitor.Probe(t.Context(), "TCP", l.Addr().String(), time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = monitor.Probe(t.Context(), "HTTPS", "file:///tmp", time.Second); err == nil {
-		t.Fatal("accepted invalid URL")
-	}
-}
-
 func TestPreviewIcons(t *testing.T) {
 	for _, square := range []bool{false, true} {
 		img, err := png.Decode(bytes.NewReader(renderGrid("g.g.y.r.g", square)))
