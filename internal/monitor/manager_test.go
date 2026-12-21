@@ -299,3 +299,51 @@ func TestPausedTargetChangeDropsOldReading(t *testing.T) {
 		t.Fatalf("new target inherited old reading: %+v", got)
 	}
 }
+
+func TestStatusChangesWithoutWebview(t *testing.T) {
+	m, slot := fixture(t)
+	var sequence uint64
+	next := func() Status {
+		t.Helper()
+		select {
+		case <-m.Changes():
+			status := m.Status()
+			if status.Sequence <= sequence {
+				t.Fatal("snapshot sequence did not advance")
+			}
+			sequence = status.Sequence
+			return status
+		case <-time.After(3 * time.Second):
+			t.Fatal("missing change notification")
+			return Status{}
+		}
+	}
+	c := next().Config
+	slot.IntervalMS = 100
+	c.Slots[8] = slot
+	if err := m.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	first := next()
+	if first.Results[8].State == "pending" {
+		first = next()
+	}
+	if first.Results[8].State != "healthy" {
+		t.Fatal(first)
+	}
+	for next().Results[8].CheckedAt == first.Results[8].CheckedAt {
+	}
+	if err := m.Pause(true); err != nil {
+		t.Fatal(err)
+	}
+	if status := next(); !status.Paused || status.Results[8].State != "paused" {
+		t.Fatal(status)
+	}
+	c.Shape = "square"
+	if err := m.Save(c); err != nil {
+		t.Fatal(err)
+	}
+	if next().Config.Shape != "square" {
+		t.Fatal("shape change lost while paused")
+	}
+}

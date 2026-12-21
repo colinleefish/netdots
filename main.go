@@ -66,6 +66,9 @@ func main() {
 	controller.popup = popup
 	popup.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { popup.Hide(); e.Cancel() })
 	tray.AttachWindow(popup).WindowOffset(6)
+	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		go controller.watchStatus(app.Context(), backend.manager)
+	})
 	if err := app.Run(); err != nil {
 		log.Fatal(err)
 	}

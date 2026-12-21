@@ -19,8 +19,8 @@ const results = checks.map(([, , latencyMs]) => ({
   error: latencyMs === null ? 'timeout' : ''
 }))
 const responses = {
-  Status: {config: {slots, shape: 'circle', launchAtLogin: false}, results, paused: false},
-  Version: version, EditorDefaults: {}, Preview: null
+  Status: {sequence: 1, config: {slots, shape: 'circle', launchAtLogin: false}, results, paused: false},
+  Version: version, EditorDefaults: {}
 }
 
 const browser = await chromium.launch({channel: 'chrome'})

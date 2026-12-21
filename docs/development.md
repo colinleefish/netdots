@@ -38,7 +38,7 @@ for a sandboxed build.
 | [main.go](../main.go), [backend.go](../backend.go), [tray.go](../tray.go) | Wails lifecycle, service methods, windows, menu bar icon |
 | [internal/monitor](../internal/monitor) | Configuration, scheduling, network checks and results |
 | [internal/autostart](../internal/autostart) | Platform-specific launch at login |
-| [frontend/src](../frontend/src) | Dashboard, tray panel, shared presentation and polling |
+| [frontend/src](../frontend/src) | Dashboard, tray panel, shared presentation and status events |
 | [build](../build) | macOS bundle template and entitlements |
 | [privacy](../privacy) | Offline privacy page embedded in the app |
 | [design](../design) | OpenPencil [desktop design](../design/Desktop.op), earlier studies in archive, exports in previews |
@@ -61,3 +61,10 @@ the Vue panel is a mockup. Check native appearance before submission.
 name. Increment the build number in [Info.plist](../build/Info.plist) separately.
 [CI](../.github/workflows/build.yml) produces development artifacts.
 See the [release checklist](../store/README.md) for signing and distribution.
+
+## GitHub release workflow
+
+1. Open an issue with the observed behavior and a reproducible acceptance check. Link the fix to it and run CI. Bump VERSION and the macOS build number before packaging.
+2. Publish a GitHub **pre-release** from the tested commit using the final version tag. Follow the [signing checklist](../store/README.md) and include the SHA-256 of the signed, notarized and stapled ZIP. Keep the previous stable release and public Homebrew tap unchanged.
+3. Back up the installed app and configuration. Download the pre-release from GitHub, verify its checksum and Gatekeeper assessment, and reinstall without removing user data. Test the issue on that installation, including a restart. If verification fails, restore the previous version and leave the candidate unpublished as a stable release.
+4. After acceptance, merge the fix and promote the same GitHub release to **Latest**. Keep the tag and asset unchanged. Verify the published checksum, then update the Homebrew cask and tap.
