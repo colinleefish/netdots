@@ -3,8 +3,9 @@ package main
 import (
 	"bytes"
 	"image/png"
-
 	"testing"
+
+	"github.com/colinleefish/netdots/internal/monitor"
 )
 
 func TestGrid(t *testing.T) {
@@ -17,7 +18,7 @@ func TestGrid(t *testing.T) {
 		t.Fatal("slot seven should be red")
 	}
 }
-func TestPreviewIcons(t *testing.T) {
+func TestTrayIcons(t *testing.T) {
 	for _, square := range []bool{false, true} {
 		img, err := png.Decode(bytes.NewReader(renderGrid("g.g.y.r.g", square)))
 		if err != nil {
@@ -52,5 +53,28 @@ func TestTrayEqualSize(t *testing.T) {
 	green, yellow, red := weight("ggggggggg"), weight("yyyyyyyyy"), weight("rrrrrrrrr")
 	if green != yellow || yellow != red {
 		t.Fatalf("slot sizes differ green=%d yellow=%d red=%d", green, yellow, red)
+	}
+}
+
+func TestTrayMatchesPanelOrder(t *testing.T) {
+	status := monitor.Status{
+		Config:  monitor.Config{Slots: make([]monitor.Slot, monitor.Size)},
+		Results: make([]monitor.Result, monitor.Size),
+	}
+	for i, state := range []string{"healthy", "healthy", "healthy", "healthy", "healthy", "slow", "healthy", "slow", "offline"} {
+		status.Config.Slots[i].Enabled = true
+		status.Results[i].State = state
+	}
+	if got := trayStates(status); got != "gggggygyr" {
+		t.Fatal(got)
+	}
+	status.Config.Slots[5].Enabled = false
+	status.Results[0].State = "pending"
+	if got := trayStates(status); got != "uggggugyr" {
+		t.Fatal(got)
+	}
+	status.Paused = true
+	if got := trayStates(status); got != "uuuuuuuuu" {
+		t.Fatal(got)
 	}
 }

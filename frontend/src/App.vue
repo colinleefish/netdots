@@ -1,6 +1,6 @@
 <script setup>
 import {computed, nextTick, onMounted, onUnmounted, reactive, ref, watch} from 'vue'
-import {backend, call} from './wails.js'
+import {backend} from './wails.js'
 import {monitorRow, occupied, outcomeText, resultLight} from './monitor.js'
 import {useSlotDrag} from './useSlotDrag.js'
 import {useStatus} from './useStatus.js'
@@ -42,7 +42,6 @@ const form = reactive(emptySlot())
 
 const square = computed(() => config.shape === 'square')
 const occupiedEditing = computed(() => editing.value !== null && occupied(config.slots[editing.value]))
-const trayStates = computed(() => slots.value.map(row => row?.state ?? 'u').join(''))
 const {
   displaySlots, dragFrom, dropTo, dragging, pressed, ghost, swapGhost,
   onSlotPointerDown, onSlotPointerMove, onSlotPointerUp, onSlotPointerCancel, onSlotClick, onSlotKey
@@ -299,10 +298,6 @@ watch(() => form.kind, (kind, prev) => {
   targetDrafts[prev] = form.target
   form.target = targetDrafts[kind] || ''
 }, {flush: 'sync'})
-
-watch([trayStates, square], ([states, isSquare]) => {
-  call('Preview', states, isSquare).catch(console.error)
-})
 
 onMounted(() => {
   bindLightDismiss(dialog.value)

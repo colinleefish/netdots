@@ -9,15 +9,17 @@ import (
 )
 
 type Manager struct {
-	mu      sync.Mutex
-	applyMu sync.Mutex
-	ctx     context.Context
-	cancel  context.CancelFunc
-	path    string
-	config  Config
-	paused  bool
-	workers [Size]*worker
-	last    [Size]Result
+	mu       sync.Mutex
+	applyMu  sync.Mutex
+	ctx      context.Context
+	cancel   context.CancelFunc
+	path     string
+	config   Config
+	paused   bool
+	workers  [Size]*worker
+	last     [Size]Result
+	changes  chan struct{}
+	sequence uint64
 }
 
 type worker struct {
@@ -32,9 +34,20 @@ func Open(parent context.Context, path string) (*Manager, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(parent)
-	m := &Manager{ctx: ctx, cancel: cancel, path: path}
+	m := &Manager{ctx: ctx, cancel: cancel, path: path, changes: make(chan struct{}, 1)}
 	m.apply(c)
 	return m, nil
+}
+
+// Changes coalesces notifications for a single consumer. Read Status after
+// receiving a signal so slow UI updates never block network checks.
+func (m *Manager) Changes() <-chan struct{} { return m.changes }
+
+func (m *Manager) notify() {
+	select {
+	case m.changes <- struct{}{}:
+	default:
+	}
 }
 
 func (m *Manager) Load() Config {
@@ -120,6 +133,7 @@ func (m *Manager) apply(c Config) {
 	}
 	m.mu.Lock()
 	m.startNeeded()
+	m.notify()
 	m.mu.Unlock()
 }
 
@@ -160,17 +174,18 @@ func (m *Manager) startNeeded() {
 		ctx, cancel := context.WithCancel(m.ctx)
 		w := &worker{cancel: cancel, done: make(chan struct{})}
 		m.workers[i] = w
-		go w.run(ctx, s)
+		go w.run(ctx, s, m.notify)
 	}
 }
 
-func (w *worker) run(ctx context.Context, s Slot) {
+func (w *worker) run(ctx context.Context, s Slot, notify func()) {
 	defer close(w.done)
 	ticker := time.NewTicker(time.Duration(s.IntervalMS) * time.Millisecond)
 	defer ticker.Stop()
 	for ctx.Err() == nil {
 		r := check(ctx, s)
 		w.latest.Store(&r)
+		notify()
 		select {
 		case <-ctx.Done():
 			return
@@ -186,16 +201,19 @@ func (m *Manager) Snapshot() []Result {
 }
 
 type Status struct {
-	Config  Config   `json:"config"`
-	Results []Result `json:"results"`
-	Paused  bool     `json:"paused"`
+	Sequence uint64   `json:"sequence"`
+	Config   Config   `json:"config"`
+	Results  []Result `json:"results"`
+	Paused   bool     `json:"paused"`
 }
 
 // Status keeps each reading paired with the configuration that produced it.
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return Status{Config: m.configLocked(), Results: m.snapshotLocked(), Paused: m.paused}
+	// Order push events and direct reads even when the bridge delivers them out of order.
+	m.sequence++
+	return Status{Sequence: m.sequence, Config: m.configLocked(), Results: m.snapshotLocked(), Paused: m.paused}
 }
 
 func (m *Manager) snapshotLocked() []Result {

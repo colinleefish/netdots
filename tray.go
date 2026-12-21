@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"math"
 	"strings"
+	"time"
 
+	"github.com/colinleefish/netdots/internal/monitor"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -18,18 +21,61 @@ const (
 )
 
 type Controller struct {
-	tray    *application.SystemTray
-	window  *application.WebviewWindow
-	popup   *application.WebviewWindow
-	app     *application.App
+	tray   *application.SystemTray
+	window *application.WebviewWindow
+	popup  *application.WebviewWindow
+	app    *application.App
 }
 
-func (c *Controller) Preview(states string, square bool) {
-	if len(states) != 9 || strings.Trim(states, "gyru.") != "" {
-		return
+func trayStates(status monitor.Status) string {
+	var states [monitor.Size]byte
+	for i, result := range status.Results {
+		states[i] = 'u'
+		if status.Paused || !status.Config.Slots[i].Enabled {
+			continue
+		}
+		switch result.State {
+		case "healthy":
+			states[i] = 'g'
+		case "slow":
+			states[i] = 'y'
+		case "offline":
+			states[i] = 'r'
+		}
 	}
-	c.tray.SetIcon(renderGrid(states, square))
-	c.tray.SetTooltip(traySummary(states))
+	return string(states[:])
+}
+
+func (c *Controller) watchStatus(ctx context.Context, manager *monitor.Manager) {
+	var previous string
+	var square bool
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-manager.Changes():
+		}
+		// Batch checks finishing close together, including the initial round.
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(50 * time.Millisecond):
+		}
+		// Any change queued during the batch is included in the next snapshot.
+		select {
+		case <-manager.Changes():
+		default:
+		}
+		status := manager.Status()
+		states := trayStates(status)
+		isSquare := status.Config.Shape == "square"
+		if states != previous || square != isSquare {
+			previous, square = states, isSquare
+			c.tray.SetIcon(renderGrid(states, square))
+			c.tray.SetTooltip(traySummary(states))
+		}
+		c.app.Event.Emit("monitor-status", status)
+	}
 }
 
 func (c *Controller) OpenDashboard() {

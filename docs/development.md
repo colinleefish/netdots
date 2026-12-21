@@ -38,7 +38,7 @@ for a sandboxed build.
 | [main.go](../main.go), [backend.go](../backend.go), [tray.go](../tray.go) | Wails lifecycle, service methods, windows, menu bar icon |
 | [internal/monitor](../internal/monitor) | Configuration, scheduling, network checks and results |
 | [internal/autostart](../internal/autostart) | Platform-specific launch at login |
-| [frontend/src](../frontend/src) | Dashboard, tray panel, shared presentation and polling |
+| [frontend/src](../frontend/src) | Dashboard, tray panel, shared presentation and status events |
 | [build](../build) | macOS bundle template and entitlements |
 | [privacy](../privacy) | Offline privacy page embedded in the app |
 | [design](../design) | OpenPencil [desktop design](../design/Desktop.op), earlier studies in archive, exports in previews |
